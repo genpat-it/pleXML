@@ -18,13 +18,15 @@ class DatasetError(ValueError):
 
 @dataclass
 class Sample:
+	"""A sample's source XML path, dataset IDs, counts, BAM elements and barcode names."""
+
 	sample_id: str
 	xml_path: Path
 	input_uuid: str
 	num_records: int
 	total_length: int
-	bams: list
+	bams: list[ET.Element]
 	supplemental: ET.Element | None
 	output_filename: str
 	dataset_uuid: str = field(default_factory=lambda: str(uuid.uuid4()))
-	barcodes: list = field(default_factory=list)
+	barcodes: list[str] = field(default_factory=list)

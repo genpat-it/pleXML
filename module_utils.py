@@ -13,55 +13,15 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from module_classes import DatasetError, Sample
-from module_constants import BAM_TYPE, DATASET_TYPE, NS, PBI_TYPE, SUFFIX, TOOL_NAME, VERSION
+from module_constants import DATASET_TYPE, NS, SUFFIX, TOOL_NAME, VERSION
+from module_validate import counts, main_bams, read_xml, return_qualified_name, valid_uuid, validate_bundle
 
 
 ### FUNCTIONS ###
 #################
 
-def return_qualified_name(prefix, name):
-	return "{" + NS[prefix] + "}" + name
-
-
-def read_xml(path):
-	try:
-		root = ET.parse(path).getroot()
-	except (OSError, ET.ParseError) as exc:
-		raise DatasetError(f"Cannot read XML {path}: {exc}") from exc
-	if root.tag != return_qualified_name("pbds", "ConsensusReadSet") or root.get("MetaType") != DATASET_TYPE:
-		raise DatasetError(f"{path}: expected a PacBio ConsensusReadSet")
-	return root
-
-
-def valid_uuid(value, label):
-	try:
-		parsed = uuid.UUID(value or "")
-	except (ValueError, AttributeError) as exc:
-		raise DatasetError(f"{label}: missing or invalid UUID") from exc
-	if str(parsed) != value.lower():
-		raise DatasetError(f"{label}: UUID must use the standard hyphenated form")
-	return value
-
-
-def counts(root, label):
-	metadata = root.find(return_qualified_name("pbds", "DataSetMetadata"))
-	if metadata is None:
-		raise DatasetError(f"{label}: missing DataSetMetadata")
-	values = {}
-	for name in ("NumRecords", "TotalLength"):
-		nodes = [node for node in metadata if node.tag in (return_qualified_name("pbds", name), return_qualified_name("pbbase", name))]
-		if len(nodes) != 1 or not re.fullmatch(r"\d+", (nodes[0].text or "").strip()):
-			raise DatasetError(
-				f"{label}: {name} must be a non-negative integer. Regenerate the per-sample "
-				"XML with the corrected LongPlex generator; counts are never guessed."
-			)
-		values[name] = int(nodes[0].text.strip())
-	if (values["NumRecords"] == 0) != (values["TotalLength"] == 0):
-		raise DatasetError(f"{label}: zero reads and zero bases must agree")
-	return values["NumRecords"], values["TotalLength"]
-
-
-def absolute_resource(value, base_dir):
+def absolute_resource(value: str | None, base_dir: Path) -> str:
+	"""Resolve a resource ID against its XML directory. Return an absolute path string or remote URI."""
 	if not value:
 		raise DatasetError("A resource is missing ResourceId")
 	uri = urlsplit(value)
@@ -75,7 +35,8 @@ def absolute_resource(value, base_dir):
 	return str((path if path.is_absolute() else base_dir / path).resolve())
 
 
-def normalize_resources(element, base_dir):
+def normalize_resources(element: ET.Element, base_dir: Path) -> ET.Element:
+	"""Return a copy of the XML element with local resource paths resolved against base_dir."""
 	result = copy.deepcopy(element)
 	for node in result.iter():
 		if "ResourceId" in node.attrib:
@@ -83,38 +44,26 @@ def normalize_resources(element, base_dir):
 	return result
 
 
-def remove_child_dataset_refs(resource):
+def remove_child_dataset_refs(resource: ET.Element) -> None:
+	"""Remove nested child dataset references from a BAM resource Element in place."""
 	for container in list(resource.iter(return_qualified_name("pbbase", "ExternalResources"))):
 		for node in list(container):
 			if node.get("MetaType") == DATASET_TYPE:
 				container.remove(node)
 
 
-def main_bams(root, label):
-	container = root.find(return_qualified_name("pbbase", "ExternalResources"))
-	resources = list(container) if container is not None else []
-	if not resources:
-		raise DatasetError(f"{label}: no main BAM resources")
-	for resource in resources:
-		if resource.tag != return_qualified_name("pbbase", "ExternalResource") or resource.get("MetaType") != BAM_TYPE:
-			raise DatasetError(f"{label}: main resources must be consensus-read BAMs")
-		if not resource.get("ResourceId"):
-			raise DatasetError(f"{label}: a main BAM lacks ResourceId")
-		indexes = resource.find(return_qualified_name("pbbase", "FileIndices"))
-		if indexes is None or not any(index.get("MetaType") == PBI_TYPE for index in indexes):
-			raise DatasetError(f"{label}: BAM {resource.get('ResourceId')} has no PBI reference")
-		if any(not index.get("ResourceId") for index in indexes):
-			raise DatasetError(f"{label}: a BAM index is missing its ResourceId")
-	return resources
+def read_samples(sample_xmls: list[str | Path] | None = None,
+				 samples_json: str | Path | None = None) -> list[Sample]:
+	"""Read a list of sample XML paths or a JSON manifest path and return Samples sorted by ID.
 
-
-def read_samples(sample_xmls=None, samples_json=None):
+	Relative XML paths in the manifest are resolved against its directory.
+	"""
 	if samples_json:
 		manifest_path = Path(samples_json).resolve()
 		try:
 			manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-		except (OSError, json.JSONDecodeError) as exc:
-			raise DatasetError(f"Cannot read sample manifest {manifest_path}: {exc}") from exc
+		except (OSError, json.JSONDecodeError) as e:
+			raise DatasetError(f"Cannot read sample manifest {manifest_path}: {e}") from e
 		rows = manifest.get("samples") if isinstance(manifest, dict) else None
 		if not isinstance(rows, list):
 			raise DatasetError("The sample JSON must contain a 'samples' list")
@@ -165,32 +114,44 @@ def read_samples(sample_xmls=None, samples_json=None):
 	return sorted(samples, key=lambda sample: sample.sample_id)
 
 
-def assign_barcodes(samples, barcode_map):
+def assign_barcodes(samples: list[Sample], barcode_map: str | Path | None) -> None:
+	"""Append barcode names to the Samples in place from an optional CSV or TSV path.
+
+	The header must contain sample_id and barcode_name. Each sample must appear,
+	and each barcode name must occur only once. A None path skips assignment.
+	"""
 	if not barcode_map:
 		return
 	by_id = {sample.sample_id: sample for sample in samples}
 	owners = {}
 	try:
 		with Path(barcode_map).open(newline="", encoding="utf-8-sig") as handle:
-			reader = csv.DictReader(handle)
-			if not {"sample_id", "barcode_name"}.issubset(reader.fieldnames or []):
-				raise DatasetError("Barcode CSV requires columns sample_id,barcode_name")
+			for delimiter in (",", "\t"):
+				handle.seek(0)
+				reader = csv.DictReader(handle, delimiter=delimiter)
+				if {"sample_id", "barcode_name"}.issubset(reader.fieldnames or []):
+					break
+			else:
+				raise DatasetError("Barcode map requires comma- or tab-separated columns sample_id and barcode_name")
 			for number, row in enumerate(reader, 2):
 				sample_id, name = (row.get("sample_id") or "").strip(), (row.get("barcode_name") or "").strip()
 				if sample_id not in by_id or not name:
-					raise DatasetError(f"Barcode CSV line {number}: unknown sample or empty barcode_name")
+					raise DatasetError(f"Barcode map row {number}: unknown sample or empty barcode_name")
 				if name in owners:
 					raise DatasetError(f"Barcode {name!r} is assigned more than once ({owners[name]}, {sample_id})")
 				owners[name] = sample_id
-				by_id[sample_id].barcodes.append(name)
-	except OSError as exc:
-		raise DatasetError(f"Cannot read barcode map: {exc}") from exc
-	missing = [sample.sample_id for sample in samples if not sample.barcodes]
+	except (OSError, UnicodeError, csv.Error) as e:
+		raise DatasetError(f"Cannot read barcode map: {e}") from e
+	mapped_ids = set(owners.values())
+	missing = [sample.sample_id for sample in samples if sample.sample_id not in mapped_ids]
 	if missing:
 		raise DatasetError("Barcode map must cover all samples when supplied; missing: " + ", ".join(missing))
+	for name, sample_id in owners.items():
+		by_id[sample_id].barcodes.append(name)
 
 
-def biosamples(samples):
+def biosamples(samples: list[Sample]) -> ET.Element:
+	"""Return a BioSamples Element containing each Sample's ID and assigned barcode names."""
 	result = ET.Element(return_qualified_name("pbsample", "BioSamples"))
 	for sample in samples:
 		bio = ET.SubElement(result, return_qualified_name("pbsample", "BioSample"), Name=sample.sample_id)
@@ -202,7 +163,8 @@ def biosamples(samples):
 	return result
 
 
-def scoped_collections(source_collections, samples):
+def scoped_collections(source_collections: ET.Element, samples: list[Sample]) -> ET.Element:
+	"""Return a copy of the Collections Element with the well's BioSamples set from the Sample list."""
 	collections = copy.deepcopy(source_collections)
 	collection = collections.find(return_qualified_name("pbmeta", "CollectionMetadata"))
 	well = collection.find(return_qualified_name("pbmeta", "WellSample"))
@@ -216,7 +178,12 @@ def scoped_collections(source_collections, samples):
 	return collections
 
 
-def metadata(samples, source_collections, parent_uuid, parent_name, stamp):
+def metadata(samples: list[Sample], source_collections: ET.Element, parent_uuid: str,
+			 parent_name: str, stamp: str) -> ET.Element:
+	"""Return a DataSetMetadata Element with sample totals and scoped collection metadata.
+
+	The parent UUID, display name and timestamp strings identify the parent dataset in provenance.
+	"""
 	result = ET.Element(return_qualified_name("pbds", "DataSetMetadata"))
 	ET.SubElement(result, return_qualified_name("pbds", "TotalLength")).text = str(sum(s.total_length for s in samples))
 	ET.SubElement(result, return_qualified_name("pbds", "NumRecords")).text = str(sum(s.num_records for s in samples))
@@ -230,7 +197,11 @@ def metadata(samples, source_collections, parent_uuid, parent_name, stamp):
 	return result
 
 
-def dataset_root(name, dataset_uuid, created, stamp, version):
+def dataset_root(name: str, dataset_uuid: str, created: str, stamp: str, version: str) -> ET.Element:
+	"""Return a ConsensusReadSet root Element for a name, UUID and dataset version.
+
+	created is an ISO timestamp string and stamp is the compact timestamp used in TimeStampedName.
+	"""
 	return ET.Element(return_qualified_name("pbds", "ConsensusReadSet"), {
 		"UniqueId": dataset_uuid, "MetaType": DATASET_TYPE, "Name": name,
 		"Tags": "ccs,barcoded", "CreatedAt": created, "Version": version,
@@ -239,104 +210,23 @@ def dataset_root(name, dataset_uuid, created, stamp, version):
 	})
 
 
-def write_xml(root, path):
+def write_xml(root: ET.Element, path: str | Path) -> None:
+	"""Indent the root Element in place and write it to the given path as UTF-8 XML."""
 	ET.indent(root, space="  ")
 	ET.ElementTree(root).write(path, encoding="UTF-8", xml_declaration=True)
 
 
-def require_local_resources(root, label):
-	for node in root.iter():
-		value = node.get("ResourceId")
-		if not value or node.get("MetaType") == DATASET_TYPE:
-			continue
-		if urlsplit(value).scheme:
-			raise DatasetError(f"{label}: --check-files cannot verify a remote resource: {value}")
-		if not Path(value).is_file():
-			raise DatasetError(f"{label}: missing resource file: {value}")
+def build_dataset(source_xml: str | Path, pool_id: str, output_dir: str | Path,
+				  sample_xmls: list[str | Path] | None = None, samples_json: str | Path | None = None,
+				  name: str | None = None, barcode_map: str | Path | None = None,
+				  check_files: bool = False) -> dict:
+	"""Build one pool's linked XMLs in output_dir and return the manifest dictionary.
 
-
-def validate_bundle(directory, check_files=False):
-	"""Check written XML membership, counts, sample scopes and UUID links."""
-	directory = Path(directory).resolve()
-	try:
-		manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-	except (OSError, json.JSONDecodeError) as exc:
-		raise DatasetError(f"Cannot read bundle manifest: {exc}") from exc
-
-	def bundle_path(value):
-		path = (directory / value).resolve()
-		if not path.is_relative_to(directory):
-			raise DatasetError(f"Bundle reference escapes its directory: {value}")
-		return path
-
-	parent = read_xml(bundle_path(manifest["parent"]["xml"]))
-	parent_uuid = valid_uuid(parent.get("UniqueId"), "Combined dataset")
-	if parent_uuid != manifest["parent"]["uuid"]:
-		raise DatasetError("Combined UUID differs from manifest")
-	source_ref = parent.find("pbds:DataSetMetadata/pbds:Provenance/pbds:ParentDataSet", NS)
-	if source_ref is None or source_ref.get("UniqueId") != manifest["source_uuid"]:
-		raise DatasetError("Combined source provenance differs from manifest")
-
-	def check_sample_scopes(root, expected_entries):
-		expected = [(entry["sample_id"], sorted((name, entry["uuid"]) for name in entry["barcode_names"]))
-					for entry in expected_entries]
-		for xpath in ("pbds:DataSetMetadata/pbsample:BioSamples",
-					  "pbds:DataSetMetadata/pbmeta:Collections/pbmeta:CollectionMetadata/pbmeta:WellSample/pbsample:BioSamples"):
-			actual = []
-			for bio in root.findall(xpath + "/pbsample:BioSample", NS):
-				barcodes = bio.findall("pbsample:DNABarcodes/pbsample:DNABarcode", NS)
-				actual.append((bio.get("Name"), sorted((b.get("Name", ""), b.get("UniqueId", "")) for b in barcodes)))
-			if actual != expected:
-				raise DatasetError("Biological sample/barcode scope differs from manifest or child identities")
-
-	parent_bams = main_bams(parent, "Combined dataset")
-	seen_bams, links, totals = set(), {}, [0, 0]
-	for entry in manifest["samples"]:
-		child = read_xml(bundle_path(entry["xml"]))
-		child_uuid = valid_uuid(child.get("UniqueId"), entry["sample_id"])
-		if child_uuid != entry["uuid"] or child_uuid == parent_uuid:
-			raise DatasetError("Incorrect child UUID")
-		parent_ref = child.find("pbds:DataSetMetadata/pbds:Provenance/pbds:ParentDataSet", NS)
-		if parent_ref is None or parent_ref.get("UniqueId") != parent_uuid:
-			raise DatasetError(f"{entry['sample_id']}: incorrect parent reference")
-		child_counts = counts(child, entry["sample_id"])
-		if child_counts != (entry["num_records"], entry["total_length"]):
-			raise DatasetError(f"{entry['sample_id']}: counts differ from manifest")
-		for i, count in enumerate(child_counts):
-			totals[i] += count
-		check_sample_scopes(child, [entry])
-		for bam in main_bams(child, entry["sample_id"]):
-			resource_id = bam.get("ResourceId")
-			if resource_id in seen_bams:
-				raise DatasetError(f"Duplicate BAM membership: {resource_id}")
-			seen_bams.add(resource_id)
-			links[resource_id] = (child_uuid, entry["xml"])
-			if any(node.get("MetaType") == DATASET_TYPE for node in bam.iter(return_qualified_name("pbbase", "ExternalResource"))):
-				raise DatasetError(f"{entry['sample_id']}: child BAM contains a nested dataset reference")
-		if check_files:
-			require_local_resources(child, entry["sample_id"])
-	if len({s["uuid"] for s in manifest["samples"]}) != len(manifest["samples"]):
-		raise DatasetError("Duplicate child UUIDs")
-	if counts(parent, "Combined dataset") != tuple(totals):
-		raise DatasetError("Combined counts do not equal the sum of child counts")
-	if tuple(totals) != (manifest["parent"]["num_records"], manifest["parent"]["total_length"]):
-		raise DatasetError("Combined counts differ from manifest")
-	if len(parent_bams) != len(seen_bams) or {b.get("ResourceId") for b in parent_bams} != seen_bams:
-		raise DatasetError("Combined BAM membership differs from child membership")
-	for bam in parent_bams:
-		children = [node for node in bam.findall("pbbase:ExternalResources/pbbase:ExternalResource", NS)
-					if node.get("MetaType") == DATASET_TYPE]
-		expected_uuid, expected_path = links[bam.get("ResourceId")]
-		if len(children) != 1 or children[0].get("UniqueId") != expected_uuid or children[0].get("ResourceId") != expected_path:
-			raise DatasetError("Combined BAM-to-child reference is inconsistent")
-		bundle_path(children[0].get("ResourceId"))
-	check_sample_scopes(parent, manifest["samples"])
-	return manifest
-
-
-def build_dataset(source_xml, pool_id, output_dir, sample_xmls=None, samples_json=None,
-				  name=None, barcode_map=None, check_files=False):
-	"""Build a complete bundle atomically and return its machine-readable manifest."""
+	Pass the native XML path, pool ID and either a list of sample XML paths or a JSON
+	manifest path. name overrides the display name. barcode_map is an optional CSV or
+	TSV path. With check_files enabled, verify local files before publishing the bundle.
+	The returned dictionary includes the parent dataset record and a list of sample records.
+	"""
 	if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", pool_id):
 		raise DatasetError("pool_id must be a safe filename component starting with a letter or digit")
 	destination = Path(output_dir).resolve()

@@ -54,8 +54,8 @@ def q(prefix, name):
 def read_xml(path):
     try:
         root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError) as exc:
-        raise DatasetError(f"Cannot read XML {path}: {exc}") from exc
+    except (OSError, ET.ParseError) as e:
+        raise DatasetError(f"Cannot read XML {path}: {e}") from e
     if root.tag != q("pbds", "ConsensusReadSet") or root.get("MetaType") != DATASET_TYPE:
         raise DatasetError(f"{path}: expected a PacBio ConsensusReadSet")
     return root
@@ -64,8 +64,8 @@ def read_xml(path):
 def valid_uuid(value, label):
     try:
         parsed = uuid.UUID(value or "")
-    except (ValueError, AttributeError) as exc:
-        raise DatasetError(f"{label}: missing or invalid UUID") from exc
+    except (ValueError, AttributeError) as e:
+        raise DatasetError(f"{label}: missing or invalid UUID") from e
     if str(parsed) != value.lower():
         raise DatasetError(f"{label}: UUID must use the standard hyphenated form")
     return value
@@ -155,8 +155,8 @@ def read_samples(sample_xmls=None, samples_json=None):
         manifest_path = Path(samples_json).resolve()
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise DatasetError(f"Cannot read sample manifest {manifest_path}: {exc}") from exc
+        except (OSError, json.JSONDecodeError) as e:
+            raise DatasetError(f"Cannot read sample manifest {manifest_path}: {e}") from e
         rows = manifest.get("samples") if isinstance(manifest, dict) else None
         if not isinstance(rows, list):
             raise DatasetError("The sample JSON must contain a 'samples' list")
@@ -225,8 +225,8 @@ def assign_barcodes(samples, barcode_map):
                     raise DatasetError(f"Barcode {name!r} is assigned more than once ({owners[name]}, {sample_id})")
                 owners[name] = sample_id
                 by_id[sample_id].barcodes.append(name)
-    except OSError as exc:
-        raise DatasetError(f"Cannot read barcode map: {exc}") from exc
+    except OSError as e:
+        raise DatasetError(f"Cannot read barcode map: {e}") from e
     missing = [sample.sample_id for sample in samples if not sample.barcodes]
     if missing:
         raise DatasetError("Barcode map must cover all samples when supplied; missing: " + ", ".join(missing))
@@ -302,8 +302,8 @@ def validate_bundle(directory, check_files=False):
     directory = Path(directory).resolve()
     try:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise DatasetError(f"Cannot read bundle manifest: {exc}") from exc
+    except (OSError, json.JSONDecodeError) as e:
+        raise DatasetError(f"Cannot read bundle manifest: {e}") from e
 
     def bundle_path(value):
         path = (directory / value).resolve()
@@ -495,8 +495,8 @@ def main(argv=None):
             print(f"Parent XML: {args.output_dir.resolve() / result['parent']['xml']}")
             if not args.barcode_map:
                 print("Biological sample names included; no secondary barcode assignments were invented.")
-    except (DatasetError, OSError, KeyError, TypeError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+    except (DatasetError, OSError, KeyError, TypeError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
         return 2
     return 0
 
