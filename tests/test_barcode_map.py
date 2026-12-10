@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from module_classes import Sample
-from module_utils import assign_barcodes
+from module_builder import assign_barcodes
 
 
 class BarcodeMapTests(unittest.TestCase):
