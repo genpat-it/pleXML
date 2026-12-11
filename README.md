@@ -135,9 +135,65 @@ Keep the complete `linked/` directory together and be mindful of the following n
 
 The module validates the XML relationships and counts locally, while successful SMRT Link registration and display of all the dataset members must be checked after import into your SMRT Link installation.
 
-<!--
-from here
--->
+## Options
+
+```bash
+# subcommands and global options
+$ python pleXML.py -h
+
+...
+
+positional arguments:
+  {build,validate}
+    build               Build a linked dataset bundle
+    validate            Validate an existing output bundle
+
+options:
+  -h, --help            show this help message and exit
+  -l, --logfile LOGFILE
+                        Append diagnostics to this file (default: pleXML_<timestamp>.log in the working directory)
+  -V, --version         show program's version number and exit
+
+# build subcommand
+$ python pleXML.py build -h
+
+...
+
+options:
+  -h, --help            show this help message and exit
+  -l, --logfile LOGFILE
+                        Append diagnostics to this file (default: pleXML_<timestamp>.log in the working directory)
+  -v, --verbose         Also print all build diagnostics to stdout
+  -q, --quiet           Write build diagnostics only to the log file
+  -s, --source-xml SOURCE_XML
+                        Native per-pool XML supplying original metadata for the collection
+  -p, --pool-id POOL_ID
+                        Pool identifier / PacBio barcode, e.g. bc2010
+  -x, --sample-xmls SAMPLE_XMLS [SAMPLE_XMLS ...]
+                        LongPlex per-sample XML files
+  -j, --samples-json SAMPLES_JSON
+                        JSON containing: {'samples': [{'sample_id': '...', 'xml': '...'}]}
+  -o, --output-dir OUTPUT_DIR
+                        New or empty destination directory
+  -n, --name NAME       Combined dataset display name (default: <pool-id> (combined))
+  -b, --barcode-map BARCODE_MAP
+                        CSV or TSV with sample_id and barcode_name columns covering every sample
+  -c, --check-files     Also require local BAM/index/supplemental files to exist
+
+# validate subcommand
+$ python pleXML.py validate -h
+
+...
+
+positional arguments:
+  BUNDLE                Path to the output bundle
+
+options:
+  -h, --help            show this help message and exit
+  -l, --logfile LOGFILE
+                        Append diagnostics to this file (default: pleXML_<timestamp>.log in the working directory)
+  -c, --check-files     Also require local BAM/index/supplemental files to exist
+```
 
 ## How metadata and membership are represented
 
@@ -160,25 +216,19 @@ For each child:
    sample list. In particular, the original collection UUID, movie, instrument,
    run, loading well, `TotalSamples`, and `ConsensusReadSetRef` are preserved.
 
-Dataset-level `BioSamples` is supported by the published schema; the
-collection-level location follows the supplied native parent/child files.
-They describe two metadata scopes, not duplicate sets of reads.
+Dataset-level `BioSamples` is supported by the published schema; the collection-level location follows the supplied native parent/child files.
 
-The source pool's whole fail-read BAM and reports are not copied into each
-sample. Supplemental resources already present in an individual input sample
-XML are retained and their relative paths are resolved correctly.
+The source pool's whole fail-read BAM and reports are not copied into each sample. Supplemental resources already present in an individual input sample XML are retained and their relative paths are resolved correctly.
 
-This first version accepts one pool from one source collection per call. The
-Nextflow process runs one such call per pool, so it supports multiple pools
-without mixing their source metadata.
+**This first version accepts one pool from one source collection per call.** 
+
+**The Nextflow process runs one such call per pool**, so it supports multiple pools without mixing their source metadata.
 
 ## Sample names
 
-The default sample name is the input XML's root `Name`. LongPlex assigns that
-from `sample_ID`, including any `--rename_map` changes. If `Name` is absent, the
-input filename stem is used.
+The default sample name is the input XML's root `Name`. LongPlex assigns that from `sample_ID`, including any `--rename_map` changes. If `Name` is absent, the input filename stem is used.
 
-To override names explicitly, supply JSON instead of `--sample-xmls`:
+To override names explicitly, supply a JSON input instead of `--sample-xmls`:
 
 ```json
 {
@@ -195,50 +245,34 @@ To override names explicitly, supply JSON instead of `--sample-xmls`:
 }
 ```
 
-Use `--samples-json samples.json`. Relative XML paths in that JSON are resolved
-from the JSON file's directory. The input XML basename is retained for the child
-output filename even when the biological sample name is overridden.
+To do this, use `--samples-json samples.json`. Relative XML paths in that JSON are resolved from the JSON file's directory. The input XML basename is retained for the child output filename even when the biological sample name is overridden.
 
 The combined dataset's display name is independent: set it with `--name`.
 
 ## Secondary barcode metadata
 
 By default the builder adds biological sample names without fabricating
-`DNABarcode` entries. The published sample schema allows that element to be
-omitted. It does not copy the original `bc2010--bc2010` barcode to all 17
-secondary samples, because that would not describe their secondary identities.
+`DNABarcode` entries. The published sample schema allows that element to be omitted.
 
-When a verified mapping is available, pass `--barcode-map mapping.csv`. Its
-columns are:
+When a verified mapping is available, pass `--barcode-map mapping.csv`. This option supports both CSV and TSV files.
 
-```csv
+Expected columns for the argument table:
+
+```
 sample_id,barcode_name
 ```
 
-Add one row per genuine barcode name/pair assigned to a sample. Multiple rows
-for a sample are supported because LongPlex can merge different secondary
-barcode-call cases into a well's BAM. When supplied, the map must cover all
-samples in this call, and a barcode name cannot be assigned twice. Names must
-match the sample identifiers after any renaming.
+The table should contain one row per barcode name/pair assigned to a sample. Multiple rows for a PacBio barcoded sample are supported, because LongPlex can use different secondary barcodes into a single PacBio BAM.
 
-The builder associates each supplied barcode with the new child dataset UUID
-in both parent and child metadata, following the native UUID convention. It
-does not validate barcode sequences or rewrite BAM `bc` / `@RG` tags. Those
-assignments must come from the real LongPlex data; numeric BAM barcode indexes
-must not be treated as names without their actual barcode catalogue.
+When supplied, the map must cover all samples in this call, and a barcode name cannot be assigned twice. Names must match the sample identifiers after any renaming.
 
-**Remaining import question:** public schemas and the native example establish
-valid sample fields and the observed dataset links. They do not prove that the
-installed SMRT Link importer will expose secondary demultiplexed children
-without `DNABarcodes`. The first import tests that behavior. If it requires
-barcode associations, the optional mapping input supports them without changing
-the builder architecture.
+The builder associates each supplied barcode with the new child dataset UUID in both parent and child metadata, following the native UUID convention. It does not validate barcode sequences or rewrite BAM `bc` / `@RG` tags. Those assignments must come from the real LongPlex data; numeric BAM barcode indexes must not be treated as names without their actual barcode catalogue.
 
 ## Input and output checks
 
 The builder rejects:
 
-- missing or negative counts, including the old overflowed total;
+- missing or negative counts;
 - inconsistent zero read/base counts;
 - empty sample lists;
 - duplicate sample identifiers, child filenames, or BAM membership;
@@ -247,14 +281,7 @@ The builder rejects:
 - a source XML with zero or multiple collections;
 - a nonempty output directory.
 
-It checks the complete bundle before publishing the directory: parent/child
-UUID links, source provenance, biological sample scopes, supplied barcode
-names/UUIDs, BAM membership, and sum of child counts. These checks do not read
-BAM sequences or independently recalculate each input XML's count.
-
-Because the children are already physically separated BAM files, no barcode
-filter is added to select their reads. A filter based on the outer pool's barcode
-would not distinguish the 17 samples.
+The builder checks the complete bundle before publishing the directory: parent/child UUID links, source provenance, biological sample scopes, supplied barcode names/UUIDs, BAM membership, and sum of child counts.
 
 ## Nextflow integration
 

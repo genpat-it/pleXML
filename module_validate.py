@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from module_classes import DatasetError
 from module_constants import DATASET_TYPE, NS
-from module_utils import counts, main_bams, read_xml, return_qualified_name, valid_uuid
+from module_utils import counts, main_bams, read_xml, require_manifest_fields, require_manifest_string, return_qualified_name, valid_uuid
 
 
 def require_local_resources(root: ET.Element, label: str) -> None:
@@ -56,6 +56,33 @@ def _check_sample_scopes(root: ET.Element, expected_entries: list[dict]) -> None
 			raise DatasetError("Biological sample/barcode scope differs from manifest or child identities")
 
 
+def _check_manifest_fields(manifest: object, path: Path) -> None:
+	"""Validate fields used for bundle checks before following any XML references."""
+	location = f"{path}: $"
+	manifest = require_manifest_fields(manifest, location, parent=dict, samples=list, source_uuid=str)
+	valid_uuid(manifest["source_uuid"], f"{location}.source_uuid")
+	dataset_fields = dict(xml=str, uuid=str, num_records=int, total_length=int)
+	parent = manifest["parent"]
+	require_manifest_fields(parent, f"{location}.parent", **dataset_fields)
+	valid_uuid(parent["uuid"], f"{location}.parent.uuid")
+	if not manifest["samples"]:
+		raise DatasetError(f"{location}.samples must contain at least one entry")
+	child_uuids = set()
+	for index, sample in enumerate(manifest["samples"]):
+		entry = f"{location}.samples[{index}]"
+		require_manifest_fields(sample, entry, **dataset_fields, sample_id=str, barcode_names=list)
+		child_uuid = valid_uuid(sample["uuid"], f"{entry}.uuid")
+		if child_uuid == parent["uuid"]:
+			raise DatasetError(f"{entry}.uuid must differ from parent.uuid")
+		if child_uuid in child_uuids:
+			raise DatasetError(f"{entry}.uuid duplicates an earlier child UUID")
+		child_uuids.add(child_uuid)
+		if any(ord(char) < 32 for char in sample["sample_id"]):
+			raise DatasetError(f"{entry}.sample_id must not contain control characters")
+		for barcode_index, name in enumerate(sample["barcode_names"]):
+			require_manifest_string(name, f"{entry}.barcode_names[{barcode_index}]")
+
+
 def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 	"""
 	Check the bundle at directory and return its parsed manifest dictionary.
@@ -65,11 +92,13 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 	"""
 
 	directory = Path(directory).resolve()
+	manifest_path = directory / "manifest.json"
 	try:
-		manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-	except (OSError, json.JSONDecodeError) as e:
-		raise DatasetError(f"Cannot read bundle manifest: {e}") from e
+		manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+	except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+		raise DatasetError(f"Cannot read bundle manifest {manifest_path}: {e}") from e
 
+	_check_manifest_fields(manifest, manifest_path)
 	parent = read_xml(_bundle_path(directory, manifest["parent"]["xml"]))
 	parent_uuid = valid_uuid(parent.get("UniqueId"), "Combined dataset")
 	if parent_uuid != manifest["parent"]["uuid"]:
@@ -80,11 +109,11 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 
 	parent_bams = main_bams(parent, "Combined dataset")
 	seen_bams, links, totals = set(), {}, [0, 0]
-	for entry in manifest["samples"]:
+	for index, entry in enumerate(manifest["samples"]):
 		child = read_xml(_bundle_path(directory, entry["xml"]))
 		child_uuid = valid_uuid(child.get("UniqueId"), entry["sample_id"])
-		if child_uuid != entry["uuid"] or child_uuid == parent_uuid:
-			raise DatasetError("Incorrect child UUID")
+		if child_uuid != entry["uuid"]:
+			raise DatasetError(f"samples[{index}].uuid differs from the child XML UUID")
 		parent_ref = child.find("pbds:DataSetMetadata/pbds:Provenance/pbds:ParentDataSet", NS)
 		if parent_ref is None or parent_ref.get("UniqueId") != parent_uuid:
 			raise DatasetError(f"{entry['sample_id']}: incorrect parent reference")
@@ -104,8 +133,6 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 				raise DatasetError(f"{entry['sample_id']}: child BAM contains a nested dataset reference")
 		if check_files:
 			require_local_resources(child, entry["sample_id"])
-	if len({s["uuid"] for s in manifest["samples"]}) != len(manifest["samples"]):
-		raise DatasetError("Duplicate child UUIDs")
 	if counts(parent, "Combined dataset") != tuple(totals):
 		raise DatasetError("Combined counts do not equal the sum of child counts")
 	if tuple(totals) != (manifest["parent"]["num_records"], manifest["parent"]["total_length"]):

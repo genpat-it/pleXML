@@ -21,7 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 from module_classes import DatasetError, Sample
 from module_constants import DATASET_TYPE, NS, SUFFIX, TOOL_NAME, VERSION
-from module_utils import counts, main_bams, read_xml, return_qualified_name, valid_uuid
+from module_utils import counts, main_bams, read_xml, require_manifest_fields, return_qualified_name, valid_uuid
 from module_validate import validate_bundle
 
 
@@ -70,11 +70,20 @@ def read_samples(sample_xmls: list[str | Path] | None = None,
 		manifest_path = Path(samples_json).resolve()
 		try:
 			manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-		except (OSError, json.JSONDecodeError) as e:
+		except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
 			raise DatasetError(f"Cannot read sample manifest {manifest_path}: {e}") from e
-		rows = manifest.get("samples") if isinstance(manifest, dict) else None
-		if not isinstance(rows, list):
-			raise DatasetError("The sample JSON must contain a 'samples' list")
+		location = f"{manifest_path}: $"
+		require_manifest_fields(manifest, location, samples=list)
+		rows = manifest["samples"]
+		if not rows:
+			raise DatasetError(f"{location}.samples must contain at least one entry")
+		for index, row in enumerate(rows):
+			entry = f"{location}.samples[{index}]"
+			require_manifest_fields(row, entry, xml=str)
+			if "sample_id" in row:
+				require_manifest_fields(row, entry, sample_id=str)
+				if any(ord(char) < 32 for char in row["sample_id"]):
+					raise DatasetError(f"{entry}.sample_id must not contain control characters")
 		base_dir = manifest_path.parent
 	else:
 		rows = [{"xml": str(path)} for path in (sample_xmls or [])]
@@ -83,20 +92,18 @@ def read_samples(sample_xmls: list[str | Path] | None = None,
 		raise DatasetError("No sample XMLs supplied")
 
 	samples, ids, filenames, bam_owners = [], set(), set(), {}
-	for row in rows:
-		if not isinstance(row, dict) or not isinstance(row.get("xml"), str):
-			raise DatasetError("Every sample entry must contain an 'xml' filename")
+	for index, row in enumerate(rows):
 		xml_path = (base_dir / row["xml"]).resolve()
 		root = read_xml(xml_path)
 		for filters in root.iter(return_qualified_name("pbds", "Filters")):
 			if len(filters):
 				raise DatasetError(f"{xml_path}: filtered inputs are not supported; use unfiltered LongPlex sample XMLs")
 		input_uuid = valid_uuid(root.get("UniqueId"), str(xml_path))
-		sample_id = row.get("sample_id") or root.get("Name") or xml_path.name.removesuffix(SUFFIX)
+		sample_id = row.get("sample_id", root.get("Name") or xml_path.name.removesuffix(SUFFIX))
 		if not isinstance(sample_id, str) or not sample_id.strip() or any(ord(char) < 32 for char in sample_id):
 			raise DatasetError(f"{xml_path}: sample_id must be a nonempty name without control characters")
 		if sample_id in ids:
-			raise DatasetError(f"Duplicate sample_id: {sample_id}")
+			raise DatasetError(f"samples[{index}].sample_id duplicates {sample_id!r}")
 		output_filename = xml_path.name
 		if not output_filename.endswith(SUFFIX):
 			output_filename = xml_path.stem + SUFFIX

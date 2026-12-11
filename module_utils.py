@@ -16,6 +16,33 @@ from module_classes import DatasetError
 from module_constants import BAM_TYPE, DATASET_TYPE, NS, PBI_TYPE
 
 
+def require_manifest_string(value: object, field: str) -> None:
+	"""Require nonblank JSON text usable as UTF-8 and report its field path on failure."""
+	if not isinstance(value, str) or not value.strip():
+		raise DatasetError(f"{field} must be a nonempty string")
+	if re.search(r"[\x00\ud800-\udfff]", value):
+		raise DatasetError(f"{field} contains a null character or an unpaired Unicode surrogate")
+
+
+def require_manifest_fields(record: object, location: str, **fields: type) -> dict:
+	"""Return the checked JSON object or raise DatasetError with the first invalid field path."""
+	if not isinstance(record, dict):
+		raise DatasetError(f"{location} must be an object")
+	type_names = {int: "an integer", list: "an array", dict: "an object"}
+	for key, expected in fields.items():
+		field = f"{location}.{key}"
+		if key not in record:
+			raise DatasetError(f"{field} is required")
+		value = record[key]
+		if expected is str:
+			require_manifest_string(value, field)
+		elif type(value) is not expected:  # JSON booleans are distinct from integers.
+			raise DatasetError(f"{field} must be {type_names[expected]}")
+		if expected is int and value < 0:
+			raise DatasetError(f"{field} must be non-negative")
+	return record
+
+
 def return_qualified_name(prefix: str, name: str) -> str:
 	"""Return ElementTree's '{uri}name' string for a namespace prefix and local tag name."""
 	return "{" + NS[prefix] + "}" + name

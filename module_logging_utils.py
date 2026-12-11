@@ -44,12 +44,3 @@ class RunLog:
 			print(line, flush=True)
 		elif not self.quiet and level in ("WARN", "ERROR"):
 			print(line, file=sys.stderr, flush=True)
-
-	def exception_details(self, error: Exception) -> None:
-		"""Record the file, line and function of each frame of an unexpected exception."""
-		self.write("Exception details")
-		frame = error.__traceback__
-		while frame is not None:
-			code = frame.tb_frame.f_code
-			self.write(f"  {code.co_filename}:{frame.tb_lineno} in {code.co_name}")
-			frame = frame.tb_next

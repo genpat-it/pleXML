@@ -52,16 +52,9 @@ def run_command(args: argparse.Namespace, log: module_logging_utils.RunLog) -> i
 
 			parent_path = args.output_dir.resolve() / result['parent']['xml']
 	
-	except (module_classes.DatasetError, OSError) as e: #, TypeError) as e:
+	except (module_classes.DatasetError, OSError) as e:
 		log.write(f'{args.command.capitalize()} failed: {e}', 'ERROR')
 		return 2
-#	except KeyError as e:
-#		log.write(f'{args.command.capitalize()} failed: missing required field {e}', 'ERROR')
-#		return 2
-#	except Exception as e:
-#		log.write(f'{args.command.capitalize()} failed: {type(e).__name__}: {e}', 'ERROR')
-#		log.exception_details(e)
-#		return 2
 
 	sample_count = len(result['samples'])
 	if args.command == 'validate':
@@ -117,16 +110,20 @@ def main(argv: list[str] | None = None) -> int:
 		print(f'[ERROR] Could not open log file: {e}', file=sys.stderr)
 		return 2
 
+	log = module_logging_utils.RunLog(logfile, verbose=args.verbose, quiet=args.quiet)
 	try:
-		with logfile:
-			log = module_logging_utils.RunLog(logfile, verbose=args.verbose, quiet=args.quiet)
-			log.write(f'Log file: {logfile.name}')
-			log.write(f'{tool_version} {args.command}')
-			return run_command(args, log)
-
+		log.write(f'Log file: {logfile.name}')
 	except OSError as e:
-		print(f'[ERROR] Could not write run diagnostics: {e}', file=sys.stderr)
+		print(f'[ERROR] Cannot write to log: {e}', file=sys.stderr)
+		try:
+			logfile.close()
+		except OSError:
+			pass  # Closing can retry the flush that just failed.
 		return 2
+
+	with logfile:
+		log.write(f'{tool_version} {args.command}')
+		return run_command(args, log)
 
 
 ### MAIN GUARD ###
