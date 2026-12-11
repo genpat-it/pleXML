@@ -2,8 +2,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from module_classes import Sample
-from module_builder import assign_barcodes
+from plexml.module_classes import Sample
+from plexml.module_builder import assign_barcodes
 
 
 class BarcodeMapTests(unittest.TestCase):

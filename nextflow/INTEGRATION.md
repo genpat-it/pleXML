@@ -6,29 +6,13 @@ These integration instructions target `seqwell/LongPlex`, branch
 They replace the old **combined** XML call and keep LongPlex's existing
 per-sample XML generation.
 
-The new stage uses Python 3.9 or later and the Python standard library (the
-example container provides Python 3.11). It does
-not rerun Lima, merge BAMs, or change any BAM records. Its input sample XMLs must
-be the newly generated files from LongPlex's `CREATE_SAMPLE_XML` process, whose
-BAM/index resource paths are already absolute published paths.
+The stage takes the sample XMLs emitted by LongPlex's `CREATE_SAMPLE_XML` process. Their BAM/index paths must refer to the published files.
 
-## 1. Install the two files
+## 1. Install PleXML and the Nextflow module
 
-Copy the package's `build_longplex_dataset.py` to:
+Build the package from this checkout and install the Python 3.13 Conda environment as described in the [installation instructions](../README.md#installation). The environment prefix must be accessible to every node running this process.
 
-```text
-LongPlex/bin/build_longplex_dataset.py
-```
-
-Copy `nextflow/build_longplex_dataset.nf` to:
-
-```text
-LongPlex/modules/build_longplex_dataset.nf
-```
-
-The workflow explicitly stages the Python file as a process input. It does not
-depend on the executable bit or on a script path being available inside a
-container.
+Copy `nextflow/build_longplex_dataset.nf` to `LongPlex/modules/build_longplex_dataset.nf`. The process runs the installed `pleXML.py build` command.
 
 ## 2. Provide source metadata for each pool
 
@@ -48,7 +32,7 @@ Two optional columns are supported by the integration snippet:
 | Column | Meaning |
 |---|---|
 | `dataset_name` | Parent dataset display name; defaults to `<pool_ID> (combined)`. |
-| `barcode_map` | Path to a per-pool CSV of genuine secondary barcode assignments, using `sample_id,barcode_name`. Leave empty when unavailable. |
+| `barcode_map` | Path to a per-pool CSV or TSV of genuine secondary barcode assignments, using `sample_id,barcode_name`. Leave empty when unavailable. |
 
 Use absolute paths for `source_xml` and `barcode_map`. A barcode map must contain
 the samples from its own pool; do not reuse an unrelated pool's mappings. Sample
@@ -79,6 +63,9 @@ with the following:
 ```groovy
 if (params.create_sample_xml.toString().toLowerCase() != 'true') {
     error 'The linked XML stage requires --create_sample_xml true'
+}
+if (!params.plexml_env) {
+    error 'Supply --plexml_env with the absolute path of the installed PleXML Conda environment'
 }
 if (!params.dataset_metadata_sheet) {
     error 'Supply --dataset_metadata_sheet with one source XML per pool'
@@ -135,10 +122,7 @@ def ch_linked_inputs = ch_sample_xmls
               sample_ids, sample_xmls, source_xml, barcode_map)
     }
 
-BUILD_LONGPLEX_DATASET(
-    ch_linked_inputs,
-    file("${projectDir}/bin/build_longplex_dataset.py", checkIfExists: true)
-)
+BUILD_LONGPLEX_DATASET(ch_linked_inputs)
 ```
 
 The join reports duplicate pool metadata, missing source metadata, and source
@@ -151,10 +135,11 @@ copy as its input.
 
 ## 5. Add the configuration
 
-Add this new parameter inside the existing `params` block in `nextflow.config`:
+Add these parameters inside the existing `params` block in `nextflow.config`:
 
 ```groovy
 dataset_metadata_sheet = null
+plexml_env = null
 ```
 
 Keep the existing `CREATE_SAMPLE_XML` configuration. Add the following selector
@@ -164,7 +149,7 @@ inside the existing `process` block:
 withName: BUILD_LONGPLEX_DATASET {
     cpus = 1
     memory = '1 GB'
-    container = 'python:3.11-slim'
+    conda = params.plexml_env
     publishDir = [
         path: { "${params.output}/${meta.pool_ID}/xml" },
         pattern: 'linked',
@@ -177,12 +162,11 @@ The old `withName: CREATE_XML` configuration can be removed once the old combine
 process is no longer imported or called. Keep `modules/create_xml.nf` and
 `bin/create_xml.py`: the per-sample alias still needs them.
 
-For the conda profile, the existing LongPlex environment already provides Python;
-the container setting only applies when a container profile is enabled.
+Use the LongPlex Conda profile. The process selector assigns the PleXML environment to this stage even when the profile sets a pipeline-wide Conda environment.
 
-## 6. Register the new parameter in `nextflow_schema.json`
+## 6. Register the new parameters in `nextflow_schema.json`
 
-Add this property beside `pool_sheet`, `output`, `rename_map`, and
+Add these properties beside `pool_sheet`, `output`, `rename_map`, and
 `create_sample_xml` under `$defs.input_output_options.properties`:
 
 ```json
@@ -192,19 +176,25 @@ Add this property beside `pool_sheet`, `output`, `rename_map`, and
     "format": "file-path",
     "mimetype": "text/csv",
     "pattern": "^\\S+\\.csv$"
+},
+"plexml_env": {
+    "description": "Absolute path of the installed PleXML Conda environment on the compute nodes.",
+    "type": "string",
+    "format": "directory-path"
 }
 ```
 
-Add `"dataset_metadata_sheet"` to the same section's `required` array. The
+Add `"dataset_metadata_sheet"` and `"plexml_env"` to the same section's `required` array. The
 workflow snippet checks the CSV columns and absolute paths itself; no change to
 `schemas/input_schema.json` is needed.
 
 ## 7. Run with the new options
 
-Use your normal command against the modified **local** checkout, retaining its
-profile, paths, and other settings, and add:
+Activate the environment with `conda activate plexml`. Run the modified **local** LongPlex checkout with your usual inputs and the following options:
 
 ```bash
+-profile conda \
+--plexml_env "$CONDA_PREFIX" \
 --create_sample_xml true \
 --dataset_metadata_sheet /absolute/path/dataset_metadata.csv
 ```

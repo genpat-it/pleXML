@@ -12,8 +12,8 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from module_classes import DatasetError
-from module_constants import BAM_TYPE, DATASET_TYPE, NS, PBI_TYPE
+from .module_classes import DatasetError
+from .module_constants import BAM_TYPE, DATASET_TYPE, NS, PBI_TYPE
 
 
 def require_manifest_string(value: object, field: str) -> None:

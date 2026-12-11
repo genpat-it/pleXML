@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "pleXML.py"
+CLI = [sys.executable, "-m", "plexml.pleXML"]
 BUILD_ARGS = ["build", "-s", "missing.xml", "-p", "pool", "-x", "sample.xml", "-o", "bundle"]
 
 
@@ -19,7 +19,7 @@ class CliLoggingTests(unittest.TestCase):
         ]:
             with self.subTest(flags=flags), TemporaryDirectory() as directory:
                 run = subprocess.run(
-                    [sys.executable, SCRIPT, *BUILD_ARGS, *flags],
+                    [*CLI, *BUILD_ARGS, *flags],
                     cwd=directory, text=True, capture_output=True,
                 )
                 self.assertEqual(run.returncode, 2)
@@ -41,7 +41,7 @@ class CliLoggingTests(unittest.TestCase):
             logfile = Path(directory) / "pipeline.log"
             for bundle in ("one", "two"):
                 run = subprocess.run(
-                    [sys.executable, SCRIPT, "validate", bundle, "--logfile", logfile],
+                    [*CLI, "validate", bundle, "--logfile", logfile],
                     cwd=directory, text=True, capture_output=True,
                 )
                 self.assertEqual((run.returncode, run.stdout), (2, ""))
@@ -57,7 +57,7 @@ class CliLoggingTests(unittest.TestCase):
             logfile = Path(directory) / "pipeline.log"
             logfile.write_text("previous run\n", encoding="utf-8")
             run = subprocess.run(
-                [sys.executable, SCRIPT, "--logfile", logfile, *BUILD_ARGS, "--quiet"],
+                [*CLI, "--logfile", logfile, *BUILD_ARGS, "--quiet"],
                 cwd=directory, text=True, capture_output=True,
             )
             self.assertEqual((run.returncode, run.stdout, run.stderr), (2, "", ""))
@@ -78,7 +78,7 @@ class CliLoggingTests(unittest.TestCase):
         ]:
             with self.subTest(args=args), TemporaryDirectory() as directory:
                 run = subprocess.run(
-                    [sys.executable, SCRIPT, *args], cwd=directory, text=True, capture_output=True,
+                    [*CLI, *args], cwd=directory, text=True, capture_output=True,
                 )
                 self.assertEqual((run.returncode, run.stdout), (2, ""))
                 self.assertIn("[ERROR]", run.stderr)
@@ -88,7 +88,7 @@ class CliLoggingTests(unittest.TestCase):
         """A logfile open error is visible even for a quiet build."""
         with TemporaryDirectory() as directory:
             run = subprocess.run(
-                [sys.executable, SCRIPT, *BUILD_ARGS, "-q", "--logfile", directory],
+                [*CLI, *BUILD_ARGS, "-q", "--logfile", directory],
                 cwd=directory, text=True, capture_output=True,
             )
             self.assertEqual((run.returncode, run.stdout), (2, ""))

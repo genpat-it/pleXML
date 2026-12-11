@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 # global variables
 TOOL_NAME = "pleXML.py"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 DATASET_TYPE = "PacBio.DataSet.ConsensusReadSet"
 BAM_TYPE = "PacBio.ConsensusReadFile.ConsensusReadBamFile"

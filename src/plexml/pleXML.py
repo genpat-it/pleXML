@@ -11,12 +11,11 @@ import argparse
 import sys
 from pathlib import Path
 
-# to do: add 'as' keyword + alias for these imports
-import module_classes
-import module_constants
-import module_logging_utils
-import module_builder
-import module_validate
+# Allow direct execution from a source checkout as well as the installed command.
+if __name__ == '__main__' and not __package__:
+	sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from plexml import module_builder, module_classes, module_constants, module_logging_utils, module_validate
 
 
 ### SUBCOMMAND RUNNER ###

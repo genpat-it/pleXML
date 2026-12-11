@@ -19,10 +19,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from module_classes import DatasetError, Sample
-from module_constants import DATASET_TYPE, NS, SUFFIX, TOOL_NAME, VERSION
-from module_utils import counts, main_bams, read_xml, require_manifest_fields, return_qualified_name, valid_uuid
-from module_validate import validate_bundle
+from .module_classes import DatasetError, Sample
+from .module_constants import DATASET_TYPE, NS, SUFFIX, TOOL_NAME, VERSION
+from .module_utils import counts, main_bams, read_xml, require_manifest_fields, return_qualified_name, valid_uuid
+from .module_validate import validate_bundle
 
 
 ### FUNCTIONS ###

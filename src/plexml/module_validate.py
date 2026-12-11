@@ -13,9 +13,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from module_classes import DatasetError
-from module_constants import DATASET_TYPE, NS
-from module_utils import counts, main_bams, read_xml, require_manifest_fields, require_manifest_string, return_qualified_name, valid_uuid
+from .module_classes import DatasetError
+from .module_constants import DATASET_TYPE, NS
+from .module_utils import counts, main_bams, read_xml, require_manifest_fields, require_manifest_string, return_qualified_name, valid_uuid
 
 
 def require_local_resources(root: ET.Element, label: str) -> None:

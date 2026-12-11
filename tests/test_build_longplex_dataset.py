@@ -21,8 +21,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "build_longplex_dataset.py"
+CLI = [sys.executable, "-m", "plexml.pleXML"]
 NS = {
     "d": "http://pacificbiosciences.com/PacBioDatasets.xsd",
     "b": "http://pacificbiosciences.com/PacBioBaseDataModel.xsd",
@@ -155,7 +154,7 @@ class BundleBuilderTests(unittest.TestCase):
         return path
 
     def run_builder(self, inputs=None, *, extra=(), use_json=None, output=None):
-        args = [sys.executable, str(SCRIPT), "--source-xml", str(self.source),
+        args = [*CLI, "build", "--source-xml", str(self.source),
                 "--pool-id", "bc2010", "--output-dir", str(output or self.output)]
         if use_json is not None:
             args += ["--samples-json", str(use_json)]
@@ -343,7 +342,7 @@ class BundleBuilderTests(unittest.TestCase):
 
     def test_validate_accepts_untampered_bundle_and_checks_real_file_paths(self):
         self.success()
-        result = subprocess.run([sys.executable, str(SCRIPT), "--validate", str(self.output), "--check-files"],
+        result = subprocess.run([*CLI, "validate", str(self.output), "--check-files"],
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -353,7 +352,7 @@ class BundleBuilderTests(unittest.TestCase):
         tree = ET.parse(path)
         tree.getroot().find("d:DataSetMetadata/d:TotalLength", NS).text = "1"
         tree.write(path, encoding="utf-8", xml_declaration=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), "--validate", str(self.output)],
+        result = subprocess.run([*CLI, "validate", str(self.output)],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -363,7 +362,7 @@ class BundleBuilderTests(unittest.TestCase):
         tree = ET.parse(path)
         tree.getroot().find("d:DataSetMetadata/d:Provenance/d:ParentDataSet", NS).set("UniqueId", str(uuid.uuid4()))
         tree.write(path, encoding="utf-8", xml_declaration=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), "--validate", str(self.output)],
+        result = subprocess.run([*CLI, "validate", str(self.output)],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -373,7 +372,7 @@ class BundleBuilderTests(unittest.TestCase):
         tree = ET.parse(path)
         tree.getroot().find("d:DataSetMetadata/d:Provenance/d:ParentDataSet", NS).set("UniqueId", str(uuid.uuid4()))
         tree.write(path, encoding="utf-8", xml_declaration=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), "--validate", str(self.output)],
+        result = subprocess.run([*CLI, "validate", str(self.output)],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -385,7 +384,7 @@ class BundleBuilderTests(unittest.TestCase):
         tree = ET.parse(path)
         tree.getroot().find("d:DataSetMetadata/s:BioSamples/s:BioSample/s:DNABarcodes/s:DNABarcode", NS).set("UniqueId", str(uuid.uuid4()))
         tree.write(path, encoding="utf-8", xml_declaration=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), "--validate", str(self.output)],
+        result = subprocess.run([*CLI, "validate", str(self.output)],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -397,7 +396,7 @@ class BundleBuilderTests(unittest.TestCase):
         tree = ET.parse(path)
         tree.getroot().find("d:DataSetMetadata/m:Collections/m:CollectionMetadata/m:WellSample/s:BioSamples/s:BioSample/s:DNABarcodes/s:DNABarcode", NS).set("Name", "wrong_pair")
         tree.write(path, encoding="utf-8", xml_declaration=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), "--validate", str(self.output)],
+        result = subprocess.run([*CLI, "validate", str(self.output)],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 

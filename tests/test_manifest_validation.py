@@ -3,9 +3,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from module_builder import read_samples
-from module_classes import DatasetError
-from module_validate import validate_bundle
+from plexml.module_builder import read_samples
+from plexml.module_classes import DatasetError
+from plexml.module_validate import validate_bundle
 
 
 class ManifestValidationTests(unittest.TestCase):
