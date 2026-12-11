@@ -30,6 +30,32 @@ def require_local_resources(root: ET.Element, label: str) -> None:
 			raise DatasetError(f"{label}: missing resource file: {value}")
 
 
+def _bundle_path(directory: Path, value: str) -> Path:
+	"""Resolve a manifest path string to a Path inside the bundle directory."""
+	path = (directory / value).resolve()
+	if not path.is_relative_to(directory):
+		raise DatasetError(f"Bundle reference escapes its directory: {value}")
+	return path
+
+
+def _check_sample_scopes(root: ET.Element, expected_entries: list[dict]) -> None:
+	"""
+	Compare both BioSamples sections in the root Element with the list of manifest sample records.
+
+	Raise DatasetError if sample IDs, barcode names or child UUIDs differ.
+	"""
+	expected = [(entry["sample_id"], sorted((name, entry["uuid"]) for name in entry["barcode_names"]))
+				for entry in expected_entries]
+	for xpath in ("pbds:DataSetMetadata/pbsample:BioSamples",
+				  "pbds:DataSetMetadata/pbmeta:Collections/pbmeta:CollectionMetadata/pbmeta:WellSample/pbsample:BioSamples"):
+		actual = []
+		for bio in root.findall(xpath + "/pbsample:BioSample", NS):
+			barcodes = bio.findall("pbsample:DNABarcodes/pbsample:DNABarcode", NS)
+			actual.append((bio.get("Name"), sorted((b.get("Name", ""), b.get("UniqueId", "")) for b in barcodes)))
+		if actual != expected:
+			raise DatasetError("Biological sample/barcode scope differs from manifest or child identities")
+
+
 def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 	"""
 	Check the bundle at directory and return its parsed manifest dictionary.
@@ -44,14 +70,7 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 	except (OSError, json.JSONDecodeError) as e:
 		raise DatasetError(f"Cannot read bundle manifest: {e}") from e
 
-	def bundle_path(value: str) -> Path:
-		"""Resolve a manifest path string to a Path inside the bundle directory."""
-		path = (directory / value).resolve()
-		if not path.is_relative_to(directory):
-			raise DatasetError(f"Bundle reference escapes its directory: {value}")
-		return path
-
-	parent = read_xml(bundle_path(manifest["parent"]["xml"]))
+	parent = read_xml(_bundle_path(directory, manifest["parent"]["xml"]))
 	parent_uuid = valid_uuid(parent.get("UniqueId"), "Combined dataset")
 	if parent_uuid != manifest["parent"]["uuid"]:
 		raise DatasetError("Combined UUID differs from manifest")
@@ -59,27 +78,10 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 	if source_ref is None or source_ref.get("UniqueId") != manifest["source_uuid"]:
 		raise DatasetError("Combined source provenance differs from manifest")
 
-	def check_sample_scopes(root: ET.Element, expected_entries: list[dict]) -> None:
-		"""
-		Compare both BioSamples sections in the root Element with the list of manifest sample records.
-
-		Raise DatasetError if sample IDs, barcode names or child UUIDs differ.
-		"""
-		expected = [(entry["sample_id"], sorted((name, entry["uuid"]) for name in entry["barcode_names"]))
-					for entry in expected_entries]
-		for xpath in ("pbds:DataSetMetadata/pbsample:BioSamples",
-					  "pbds:DataSetMetadata/pbmeta:Collections/pbmeta:CollectionMetadata/pbmeta:WellSample/pbsample:BioSamples"):
-			actual = []
-			for bio in root.findall(xpath + "/pbsample:BioSample", NS):
-				barcodes = bio.findall("pbsample:DNABarcodes/pbsample:DNABarcode", NS)
-				actual.append((bio.get("Name"), sorted((b.get("Name", ""), b.get("UniqueId", "")) for b in barcodes)))
-			if actual != expected:
-				raise DatasetError("Biological sample/barcode scope differs from manifest or child identities")
-
 	parent_bams = main_bams(parent, "Combined dataset")
 	seen_bams, links, totals = set(), {}, [0, 0]
 	for entry in manifest["samples"]:
-		child = read_xml(bundle_path(entry["xml"]))
+		child = read_xml(_bundle_path(directory, entry["xml"]))
 		child_uuid = valid_uuid(child.get("UniqueId"), entry["sample_id"])
 		if child_uuid != entry["uuid"] or child_uuid == parent_uuid:
 			raise DatasetError("Incorrect child UUID")
@@ -91,7 +93,7 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 			raise DatasetError(f"{entry['sample_id']}: counts differ from manifest")
 		for i, count in enumerate(child_counts):
 			totals[i] += count
-		check_sample_scopes(child, [entry])
+		_check_sample_scopes(child, [entry])
 		for bam in main_bams(child, entry["sample_id"]):
 			resource_id = bam.get("ResourceId")
 			if resource_id in seen_bams:
@@ -116,6 +118,6 @@ def validate_bundle(directory: str | Path, check_files: bool = False) -> dict:
 		expected_uuid, expected_path = links[bam.get("ResourceId")]
 		if len(children) != 1 or children[0].get("UniqueId") != expected_uuid or children[0].get("ResourceId") != expected_path:
 			raise DatasetError("Combined BAM-to-child reference is inconsistent")
-		bundle_path(children[0].get("ResourceId"))
-	check_sample_scopes(parent, manifest["samples"])
+		_bundle_path(directory, children[0].get("ResourceId"))
+	_check_sample_scopes(parent, manifest["samples"])
 	return manifest

@@ -58,21 +58,17 @@ conda create -n pleXML python=3.13
 
 ## Usage
 
-```bash
-
-```
-
 ### 1. Produce the per-sample XMLs
 
-Run the LongPlex branch with your normal inputs/profile and add:
+Run the LongPlex demultiplexing pipeline on you input pool. Make sure you add:
 
 ```bash
 --create_sample_xml true
 ```
 
-Example of expected inputs:
+This will produce the expected input for PleXML. Example of expected inputs:
 
-```text
+```
 <output>/bc2010/xml/per_sample/bc2010.A01.consensusreadset.xml
 <output>/bc2010/xml/per_sample/bc2010.A02.consensusreadset.xml
 ...
@@ -97,60 +93,51 @@ python3 pleXML.py build \
     --check-files
 ```
 
-<!--
-FROM HERE
--->
+- `--source-xml` targets the native pool XML from SMRT Link. It supplies collection/run metadata only. The original source BAMs do not need to be available for that purpose. Counts and BAM/index membership come from the sample XMLs.
+- `--check-files` checks that the referenced local sample BAMs, indexes, and any sample-specific supplemental files exist. It does not read their records or verify index contents. Omit it when constructing XMLs on a machine that cannot see the final paths, then run the check on the SMRT Link host before import.
 
-`--source-xml` supplies collection/run metadata only. The original source BAMs
-do not need to be present for that purpose. Counts and BAM/index membership
-come from the sample XMLs.
+The output directory should be an empty folder. 
 
-`--check-files` checks that the referenced local sample BAMs, indexes, and any
-sample-specific supplemental files exist. It does not read their records or
-verify index contents. Omit it when constructing XMLs on a machine that cannot
-see the final paths, then run the check on the SMRT Link host before import.
+> **TO DO:** need to add support for dynamic creation of output directory if it doesn't already exist.
 
-Choose a new or empty output directory. Each build generates fresh dataset
-UUIDs. To revise a candidate, use a new directory such as `linked_v2`; the
-builder refuses to overwrite a populated directory.
-
-For 17 inputs, the result consists of:
+For each input sample XML, the result consists of:
 
 | File | Purpose |
-|---|---|
+| --- | --- |
 | `linked/bc2010.combined.consensusreadset.xml` | The combined parent to use for the first import test. |
-| `linked/per_sample/*.consensusreadset.xml` | Seventeen enriched child copies, one per input sample XML. |
+| `linked/per_sample/*.consensusreadset.xml` | Enriched child copy (one per input sample XML) |
 | `linked/manifest.json` | Persistent sample names, UUIDs, counts, BAM membership, and input provenance. |
 
-The original sample XMLs and BAMs are not changed. The new child XMLs are the
-ones linked by the new parent; do not substitute the original children under
-`xml/per_sample/` when testing this relationship.
+The original sample XMLs and BAMs are not changed. The new child XMLs are the ones linked by the new parent; do not substitute the original children under `xml/per_sample/` when testing this relationship.
 
 ### 3. Validate and import
 
 You can recheck a completed bundle without changing it:
 
 ```bash
-python3 build_longplex_dataset.py \
-    --validate "$longplex_out/bc2010/xml/linked" \
+python3 pleXML.py validate \
+    "$longplex_out/bc2010/xml/linked" \
     --check-files
 ```
 
-Use your established SMRT Link import command with this XML as its input:
+Use your SMRT Link import command (`pbservice import-dataset` or API) with the final dataset parent XML as its input:
 
-```text
+```
 /tmp/test_out/bc2010/xml/linked/bc2010.combined.consensusreadset.xml
 ```
 
-Keep the complete `linked/` directory together. Child XML references are relative
-to the parent; BAM/index paths are absolute and continue to point to the existing
-data. If you move the bundle to a different host, those BAM/index paths must
-still be accessible there.
+### Important notes
 
-The module validates the XML relationships and counts locally. Successful
-SMRT Link registration and display of 17 navigable secondary sample members
-must be checked by importing this generated bundle into your installation.
-No live SMRT Link import was available during development.
+Keep the complete `linked/` directory together and be mindful of the following notes: 
+1. child XML references are always relative to the parent;
+2. BAM/index paths are absolute and point to the existing data;
+3. as a consequence of point 2, if you move the bundle to a different host, filesystem or path, those BAM/index paths will not be valid anymore. The quickest solution is to edit them with a method of choice (*e.g.*, `sed`), if necessary.
+
+The module validates the XML relationships and counts locally, while successful SMRT Link registration and display of all the dataset members must be checked after import into your SMRT Link installation.
+
+<!--
+from here
+-->
 
 ## How metadata and membership are represented
 

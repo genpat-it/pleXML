@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -209,7 +209,7 @@ def dataset_root(name: str, dataset_uuid: str, created: str, stamp: str, version
 	"""
 	Return a ConsensusReadSet root Element for a name, UUID and dataset version.
 
-	created is an ISO timestamp string and stamp is the compact timestamp used in TimeStampedName.
+	created and stamp are the same local time in ISO and compact formats, respectively.
 	"""
 	return ET.Element(return_qualified_name("pbds", "ConsensusReadSet"), {
 		"UniqueId": dataset_uuid, "MetaType": DATASET_TYPE, "Name": name,
@@ -258,8 +258,8 @@ def build_dataset(source_xml: str | Path, pool_id: str, output_dir: str | Path,
 	parent_name = name if name is not None else f"{pool_id} (combined)"
 	if not parent_name.strip():
 		raise DatasetError("The combined dataset name cannot be empty")
-	now = datetime.now(timezone.utc)
-	created, stamp = now.isoformat(timespec="milliseconds").replace("+00:00", "Z"), now.strftime("%y%m%d_%H%M%S%f")[:-3]
+	now = datetime.now()
+	created, stamp = now.isoformat(timespec="milliseconds"), now.strftime("%y%m%d_%H%M%S%f")[:-3]
 	version = source.get("Version", "3.0.1")
 	parent_filename = pool_id + ".combined" + SUFFIX
 	parent = dataset_root(parent_name, parent_uuid, created, stamp, version)
