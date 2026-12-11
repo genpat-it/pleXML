@@ -36,13 +36,29 @@ The approach allows to create a PacBio native-like parent XML with linked datase
 
 ## Installation
 
-### Build and install the Conda package
+Clone the PleXML repo, then if your environment defaults to Python >= 3.10, you can execute the code directly. Otherwise, either use a Conda environment or build the Conda package from the recipe.
+
+**Clone the repo:**
+
+```bash
+git clone https://github.com/genpat-it/pleXML.git
+```
+
+**Use a Conda environment with Python 3.10+:**
+
+```bash
+conda create -n pleXML python=3.13
+conda activate pleXML
+cd pleXML
+```
+
+**Build and install the Conda package**
 
 Clone the PleXML repo, then build the local recipe with `rattler-build`. The build uses Python 3.13 and runs the test suite against the installed package.
 
 ```bash
-git clone <final-repo-name-here>
-cd PleXML
+git clone https://github.com/genpat-it/pleXML.git
+cd pleXML
 
 conda create -n plexml-build --override-channels -c conda-forge rattler-build
 
@@ -52,16 +68,14 @@ conda run -n plexml-build rattler-build build \
 	--output-dir ../plexml-packages
 ```
 
-Create the runtime environment and install the resulting package. The only runtime dependency is Python. The command below selects Python 3.13.
+Create the runtime environment and install the resulting package. The only runtime dependency is Python.
 
 ```bash
-conda create -n plexml --override-channels -c conda-forge python=3.13
-conda activate plexml
+conda create -n pleXML --override-channels -c conda-forge python=3.13
+conda activate pleXML
 conda install ../plexml-packages/noarch/plexml-1.0.2-*_0.conda
 pleXML.py --version
 ```
-
-For installation directly from this checkout, run `python -m pip install .` in a Python 3.10+ environment. Both installation methods provide the same `pleXML.py` command.
 
 ## Usage
 
@@ -338,7 +352,7 @@ This repo has been created primarily to contribute to the LongPlex pipeline. The
 
 ## License
 
-> to be added
+GNU GENERAL PUBLIC LICENSE v3 or later. See [LICENSE](./LICENSE.md).
 
 ## Disclaimer
 
